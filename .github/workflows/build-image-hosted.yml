@@ -1,0 +1,59 @@
+name: Build Image (GitHub-hosted)
+run-name: Build Image hosted (${{ inputs.distro || 'ubuntu2604' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: 'Distribution'
+        default: 'ubuntu2604'
+        type: choice
+        options: [ubuntu2604, arch, cachyos, fedora, proxmox, debian, debian13, bazzite, bazzite-deck, steamos]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - name: Free disk space
+        run: |
+          set -eu
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Checkout image builder
+        uses: actions/checkout@v6
+        with:
+          path: image
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ inputs.distro }}-${{ github.run_id }}
+          restore-keys: ccache-${{ inputs.distro }}-
+
+      - name: Build ${{ inputs.distro }} image
+        run: bash image/build_image.sh --distro "${{ inputs.distro }}"
+
+      - name: Compress image
+        run: |
+          ls -lh image/output/*.img
+          xz -T0 -4 -c image/output/ps5-${{ inputs.distro }}.img > ps5-${{ inputs.distro }}.img.xz
+          sha256sum ps5-${{ inputs.distro }}.img.xz | tee ps5-${{ inputs.distro }}.img.xz.sha256
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5-${{ inputs.distro }}
+          path: |
+            ps5-${{ inputs.distro }}.img.xz
+            ps5-${{ inputs.distro }}.img.xz.sha256
+          compression-level: 0
+          retention-days: 30
